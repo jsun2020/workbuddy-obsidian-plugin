@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cliCandidates, nodeCandidates, resolveRuntime, electronBesideCli, cliNeedsNode, looksLikeElectron } from "./.build/locate.mjs";
+import { cliCandidates, nodeCandidates, resolveRuntime, electronBesideCli, cliNeedsNode, looksLikeElectron, cliBundleEnv } from "./.build/locate.mjs";
 
 const WIN_CLI = "C:\\Users\\me\\AppData\\Local\\Programs\\WorkBuddy\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy";
 const WIN_BUNDLED_NODE = "C:\\Users\\me\\.workbuddy\\binaries\\node\\versions\\22.22.2\\node.exe";
@@ -103,4 +103,42 @@ test("electronBesideCli rejects non-install layouts; cliNeedsNode / looksLikeEle
   assert.equal(cliNeedsNode("/usr/local/bin/codebuddy"), false);
   assert.equal(looksLikeElectron("C:\\x\\WorkBuddy.exe"), true);
   assert.equal(looksLikeElectron("C:\\x\\node.exe"), false);
+});
+
+test("versioned Windows layout: highest version wins and WorkBuddy-app.exe is the Electron runtime", () => {
+  const root = "C:\\Users\\me\\AppData\\Local\\Programs\\WorkBuddy";
+  const cli = root + "\\versions\\5.12.3\\resources\\app.asar.unpacked\\cli\\bin\\codebuddy";
+  const app = root + "\\versions\\5.12.3\\WorkBuddy-app.exe";
+  const env = winEnv([cli, app, WIN_CLI, root + "\\WorkBuddy.exe"], {
+    [(root + "\\versions").toLowerCase()]: ["5.9.0", "5.12.3", ".locks"]
+  });
+  const r = resolveRuntime(env);
+  assert.equal(r.cliPath, cli);
+  assert.equal(r.node.path, app);
+  assert.equal(r.node.electron, true);
+  assert.equal(looksLikeElectron(app), true);
+});
+
+test("lite-only CLI bundle forces CODEBUDDY_FORCE_LITE_WB_BUNDLE; fuller bundles do not", () => {
+  const dist = WIN_CLI.replace("bin\\codebuddy", "dist\\");
+  const lite = dist + "codebuddy-lite-wb.mjs";
+  assert.deepEqual(cliBundleEnv(winEnv([lite]), WIN_CLI), { CODEBUDDY_FORCE_LITE_WB_BUNDLE: "1" });
+  assert.deepEqual(cliBundleEnv(winEnv([lite, dist + "codebuddy-headless.js"]), WIN_CLI), {});
+  assert.deepEqual(cliBundleEnv(winEnv([]), WIN_CLI), {});
+});
+
+test("an npm-installed codebuddy shim resolves to its Node script (Windows and macOS)", () => {
+  const shim = "C:\\Users\\me\\AppData\\Roaming\\npm\\codebuddy.cmd";
+  const script = "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@tencent-ai\\codebuddy-code\\bin\\codebuddy";
+  const r = resolveRuntime(winEnv([shim, script]), { cliPath: shim });
+  assert.equal(r.cliPath, script);
+  assert.equal(cliNeedsNode(r.cliPath), true);
+
+  const link = "/opt/homebrew/bin/codebuddy";
+  const real = "/opt/homebrew/lib/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy";
+  const mac = {
+    platform: "darwin", home: "/Users/me", localAppData: "", programFiles: "", pathDirs: [],
+    exists: (p) => p === link, listDir: () => [], realPath: () => real
+  };
+  assert.equal(resolveRuntime(mac, { cliPath: link }).cliPath, real);
 });

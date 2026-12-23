@@ -94,8 +94,8 @@ const STRINGS: Record<string, Entry> = {
     zh: "找不到运行 WorkBuddy 命令行所需的 Node.js。请先打开一次 WorkBuddy 应用（它会自动安装），或在插件设置中填写 Node 路径。"
   },
   "err.auth": {
-    en: "WorkBuddy is not signed in. Open the WorkBuddy app, sign in, then try again.",
-    zh: "WorkBuddy 尚未登录。请打开 WorkBuddy 应用并登录后再试。"
+    en: "WorkBuddy's command-line tool is not signed in. Newer WorkBuddy versions encrypt the desktop login, so the tool cannot reuse it even when the app is signed in. See 'Sign-in on newer WorkBuddy versions' in the plugin README.",
+    zh: "WorkBuddy 命令行工具未登录。新版 WorkBuddy 会加密保存桌面端登录信息，即使应用里已登录，命令行也无法复用。解决办法见插件 README 的“新版 WorkBuddy 登录”一节。"
   },
   "err.spawn": { en: "Could not start WorkBuddy: {err}", zh: "无法启动 WorkBuddy：{err}" },
   "err.exit": { en: "WorkBuddy exited unexpectedly (code {code}). {detail}", zh: "WorkBuddy 意外退出（代码 {code}）。{detail}" },
@@ -109,7 +109,7 @@ const STRINGS: Record<string, Entry> = {
     zh: "插件会调用 WorkBuddy 应用自带的命令行工具。只要 WorkBuddy 安装在默认位置并登录过一次，无需任何配置；使用时不需要打开 WorkBuddy 窗口。"
   },
   "set.check": { en: "Check WorkBuddy", zh: "检测 WorkBuddy" },
-  "set.checkDesc": { en: "Locate WorkBuddy and verify it can run.", zh: "查找 WorkBuddy 并确认它可以运行。" },
+  "set.checkDesc": { en: "Locate WorkBuddy and verify it can reply (sends one tiny test message).", zh: "查找 WorkBuddy 并确认它能正常回复（会发送一条很短的测试消息）。" },
   "set.checking": { en: "Checking...", zh: "检测中..." },
   "set.checkOk": { en: "OK - WorkBuddy CLI {version}\nCLI: {cli}\nRuntime: {node}", zh: "正常 - WorkBuddy CLI {version}\nCLI：{cli}\n运行时：{node}" },
   "set.checkFail": { en: "Failed: {err}", zh: "失败：{err}" },

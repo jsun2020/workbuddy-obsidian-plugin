@@ -41,7 +41,10 @@ export class WorkBuddySettingTab extends PluginSettingTab {
         } else {
           resultEl.addClass("workbuddy-test-fail");
           resultEl.setText(t("set.checkFail", { err: r.error }));
-          const tried = [...r.resolution.triedCli.slice(0, 4), ...r.resolution.triedNode.slice(0, 4)];
+          // Found and runnable but the test turn failed: show what was used.
+          const tried = r.version
+            ? [`CLI ${r.version}: ${r.cliPath ?? "-"}`, `Runtime: ${r.nodePath ?? "-"}`]
+            : [...r.resolution.triedCli.slice(0, 4), ...r.resolution.triedNode.slice(0, 4)];
           if (tried.length) {
             const ul = resultEl.createEl("ul", { cls: "workbuddy-test-tried" });
             for (const p of tried) ul.createEl("li", { text: p });

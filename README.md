@@ -7,8 +7,48 @@ read, search, create and edit notes in your vault.
 > Unofficial community plugin. Not affiliated with Tencent. Requires the WorkBuddy desktop app to be
 > installed and signed in. Desktop only (Windows verified; macOS/Linux best-effort).
 
-**Zero configuration**: no API key, no server, no port. The plugin runs the command-line tool that ships
-inside the WorkBuddy app, using WorkBuddy's own login. The WorkBuddy window does not even need to be open.
+**No server, no port.** The plugin runs the command-line tool that ships inside the WorkBuddy app, using
+WorkBuddy's own login where the tool can read it. The WorkBuddy window does not even need to be open.
+**Newer WorkBuddy versions need one extra step** - see
+[Sign-in on newer WorkBuddy versions](#sign-in-on-newer-workbuddy-versions).
+
+## Sign-in on newer WorkBuddy versions
+
+Some newer WorkBuddy releases (reported on 5.9.3 for macOS and 5.13.1 for Windows, reproduced on 5.12.3)
+keep the desktop login encrypted, and the bundled command-line tool cannot read it. You then see
+"command-line tool is not signed in" although the app is signed in. The plugin does not try to decrypt or
+copy WorkBuddy's credentials. Use one of the two official sign-in methods instead:
+
+**A. Standalone CodeBuddy Code CLI with its own login**
+
+1. `npm install -g @tencent-ai/codebuddy-code` (needs Node.js).
+2. Run `codebuddy` in a terminal and sign in with `/login`.
+3. In Obsidian: Settings -> WorkBuddy -> **CLI path** = the full path of the command
+   (`where codebuddy` on Windows, pick the `.cmd` line; `which codebuddy` on macOS).
+4. Click **Check WorkBuddy**.
+
+This uses the CodeBuddy CLI's configuration (`~/.codebuddy`), not WorkBuddy's persona and skills.
+
+**B. API key with the bundled tool**
+
+Create a key ([China](https://copilot.tencent.com/profile/) / [global](https://www.codebuddy.ai/profile/keys),
+see the [official docs](https://www.codebuddy.cn/docs/cli/iam)) and set it as an environment variable,
+then restart Obsidian. China accounts also need `CODEBUDDY_INTERNET_ENVIRONMENT=internal`.
+
+```powershell
+# Windows
+setx CODEBUDDY_API_KEY "your-key"
+setx CODEBUDDY_INTERNET_ENVIRONMENT "internal"
+```
+
+```bash
+# macOS (apps started from the Dock do not read ~/.zshrc; lasts until reboot)
+launchctl setenv CODEBUDDY_API_KEY "your-key"
+launchctl setenv CODEBUDDY_INTERNET_ENVIRONMENT internal
+```
+
+The bundled tool picks the variable up and sends it to WorkBuddy's service. We have not yet confirmed
+with a real key that the service accepts it - if you get a 401, use method A.
 
 ---
 
@@ -56,7 +96,9 @@ node codebuddy -p --input-format stream-json --output-format stream-json --inclu
 with the vault as the working directory, feeds one user message over stdin, and renders the NDJSON
 event stream. Continuity between turns comes from `--resume <session_id>`. The Node runtime is found
 automatically: WorkBuddy's own bundled Node (`~/.workbuddy/binaries/node/...`), then the WorkBuddy
-executable itself (Electron in Node mode), then `node` on PATH.
+executable itself (Electron in Node mode), then `node` on PATH. Both the classic and the newer
+`<WorkBuddy>/versions/<ver>/` install layouts are supported, as are builds that ship only the `lite-wb`
+CLI bundle.
 
 Nothing is stored by the plugin except your settings and chat history (`history.json` in the plugin
 folder). It never reads WorkBuddy's credential or model files.
@@ -86,7 +128,7 @@ Download `main.js`, `manifest.json` and `styles.css` from the latest release int
 
 ## Settings
 
-- **Check WorkBuddy** - locates the CLI + runtime and runs `--version`; shows the paths it tried on failure.
+- **Check WorkBuddy** - locates the CLI + runtime, runs `--version`, then sends one tiny test message; shows the paths it used or tried on failure.
 - **CLI path / Node runtime** (advanced) - overrides for unusual installs.
 - **What WorkBuddy may do** - permission mode (see above).
 - **Model** (empty = WorkBuddy default `auto`), **Reasoning effort**, **Max agent turns**.
@@ -101,7 +143,7 @@ Download `main.js`, `manifest.json` and `styles.css` from the latest release int
 |---|---|
 | "WorkBuddy was not found on this computer" | Install WorkBuddy; open it once. Check the paths listed under **Check WorkBuddy**; set **CLI path** if installed elsewhere. |
 | "Could not find a Node.js runtime" | Open the WorkBuddy app once (it installs its Node), or set **Node runtime** to `WorkBuddy.exe` / any `node.exe`. |
-| "WorkBuddy is not signed in" | Open the WorkBuddy app and sign in, then retry. |
+| "command-line tool is not signed in" | Sign in to the app and retry; on newer versions see [Sign-in on newer WorkBuddy versions](#sign-in-on-newer-workbuddy-versions). |
 | Reply says it cannot write / tool requests denied | Switch the permission chip to **Allow editing notes**. |
 | No reply for minutes, then a timeout | The first call after a cold start can take a while; raise **Idle timeout** if your machine is slow. |
 

@@ -4,8 +4,12 @@
 // the search order is unit-testable without touching the disk. The plugin
 // builds a real env from `os`/`fs`/`process` (see cliClient.ts).
 //
-// Facts this encodes (verified on Windows, WorkBuddy 5.2.6 — see prd.md 3.2):
+// Facts this encodes (verified on Windows, WorkBuddy 5.2.6 and 5.12.3):
 //  - CLI:  <install>/resources/app.asar.unpacked/cli/bin/codebuddy  (a Node script)
+//          Newer Windows installs: <install>/versions/<ver>/resources/... and
+//          the app is versions/<ver>/WorkBuddy-app.exe (the root WorkBuddy.exe
+//          is only a launcher that opens the GUI - never run it as Node).
+//  - Newer builds ship ONLY cli/dist/codebuddy-lite-wb.mjs (see cliBundleEnv).
 //  - Node: ~/.workbuddy/binaries/node/versions/<ver>/node(.exe)  (downloaded by the app)
 //          or the WorkBuddy executable itself with ELECTRON_RUN_AS_NODE=1
 //          or `node` on PATH.
@@ -27,6 +31,8 @@ export interface LocateEnv {
   exists(p: string): boolean;
   /** Directory listing (names only); [] when missing/unreadable. */
   listDir(p: string): string[];
+  /** Resolve symlinks (npm's global `codebuddy` on macOS/Linux). */
+  realPath?(p: string): string;
 }
 
 export interface NodeCandidate {
@@ -60,10 +66,19 @@ function join(env: LocateEnv, ...parts: string[]): string {
 export function cliCandidates(env: LocateEnv): string[] {
   const out: string[] = [];
   if (env.platform === "win32") {
-    if (env.localAppData) out.push(join(env, env.localAppData, "Programs", "WorkBuddy", ...CLI_REL_WIN));
-    if (env.programFiles) out.push(join(env, env.programFiles, "WorkBuddy", ...CLI_REL_WIN));
+    const roots: string[] = [];
+    if (env.localAppData) roots.push(join(env, env.localAppData, "Programs", "WorkBuddy"));
+    if (env.programFiles) roots.push(join(env, env.programFiles, "WorkBuddy"));
     // Some installers put per-user apps directly under %LOCALAPPDATA%.
-    if (env.localAppData) out.push(join(env, env.localAppData, "WorkBuddy", ...CLI_REL_WIN));
+    if (env.localAppData) roots.push(join(env, env.localAppData, "WorkBuddy"));
+    for (const root of roots) {
+      // Versioned layout first: a root-level resources/ would be a stale leftover.
+      const versionsDir = join(env, root, "versions");
+      const versions = env.listDir(versionsDir).filter((n) => versionKey(n).length === 3);
+      versions.sort(compareVersionsDesc);
+      for (const v of versions) out.push(join(env, versionsDir, v, ...CLI_REL_WIN));
+      out.push(join(env, root, ...CLI_REL_WIN));
+    }
   } else if (env.platform === "darwin") {
     out.push(join(env, "/Applications", "WorkBuddy.app", ...CLI_REL_MAC));
     out.push(join(env, env.home, "Applications", "WorkBuddy.app", ...CLI_REL_MAC));
@@ -127,7 +142,12 @@ export function electronBesideCli(env: LocateEnv, cliPath: string): string {
   const expect = ["resources", "app.asar.unpacked", "cli", "bin", "codebuddy"];
   if (tail.join("/") !== expect.join("/")) return "";
   const installParts = parts.slice(0, -5);
-  if (env.platform === "win32") return join(env, installParts.join("\\"), "WorkBuddy.exe");
+  if (env.platform === "win32") {
+    const versioned =
+      installParts[installParts.length - 2]?.toLowerCase() === "versions" &&
+      versionKey(installParts[installParts.length - 1]).length === 3;
+    return join(env, installParts.join("\\"), versioned ? "WorkBuddy-app.exe" : "WorkBuddy.exe");
+  }
   if (env.platform === "darwin") {
     // installParts ends with ".../WorkBuddy.app/Contents"
     return join(env, installParts.join("/"), "MacOS", "WorkBuddy");
@@ -200,6 +220,8 @@ export function resolveRuntime(
     }
   }
 
+  if (cliPath) cliPath = scriptBehindShim(env, cliPath);
+
   let node: NodeCandidate | null = null;
   const nodeOverride = (overrides.nodePath || "").trim();
   if (nodeOverride) {
@@ -229,7 +251,42 @@ function isPathShim(env: LocateEnv, p: string): boolean {
 /** Heuristic for a user-supplied runtime override: the app binary vs a plain node. */
 export function looksLikeElectron(p: string): boolean {
   const base = p.split(/[\\/]+/).pop() || "";
-  return /^workbuddy(\.exe)?$/i.test(base) || /electron/i.test(base);
+  return /^workbuddy(-app)?(\.exe)?$/i.test(base) || /electron/i.test(base);
+}
+
+/** An install-layout or npm-package CLI entry: a Node script. */
+const CLI_SCRIPT_RE = /[\\/](cli|codebuddy-code)[\\/]bin[\\/]codebuddy$/i;
+
+/**
+ * The JS entry behind an npm-installed `codebuddy` command, so it can be run
+ * with our own Node. Running the shim directly does not work from Obsidian:
+ * the Windows `.cmd` needs a shell that mangles the multi-line system prompt,
+ * and the macOS/Linux symlink needs `node` on the GUI app's (minimal) PATH.
+ * Anything unrecognised is returned unchanged.
+ */
+export function scriptBehindShim(env: LocateEnv, cliPath: string): string {
+  const base = (cliPath.split(/[\\/]+/).pop() || "").toLowerCase();
+  if (env.platform === "win32") {
+    if (base !== "codebuddy.cmd" && base !== "codebuddy.ps1") return cliPath;
+    const dir = cliPath.replace(/[\\/][^\\/]*$/, "");
+    const script = join(env, dir, "node_modules", "@tencent-ai", "codebuddy-code", "bin", "codebuddy");
+    return env.exists(script) ? script : cliPath;
+  }
+  const real = env.realPath?.(cliPath) || cliPath;
+  return CLI_SCRIPT_RE.test(real) ? real : cliPath;
+}
+
+/**
+ * Extra env vars the CLI needs for its bundle layout. Newer WorkBuddy builds
+ * ship only `codebuddy-lite-wb.mjs`, which the launcher loads solely when
+ * CODEBUDDY_FORCE_LITE_WB_BUNDLE is set; without it `-p` dies MODULE_NOT_FOUND.
+ */
+export function cliBundleEnv(env: LocateEnv, cliPath: string): Record<string, string> {
+  if (!CLI_SCRIPT_RE.test(cliPath)) return {};
+  const dist = join(env, cliPath.replace(/([\\/][^\\/]*){2}$/, ""), "dist");
+  const has = (name: string) => env.exists(join(env, dist, name));
+  if (has("codebuddy-headless.js") || has("codebuddy.js") || !has("codebuddy-lite-wb.mjs")) return {};
+  return { CODEBUDDY_FORCE_LITE_WB_BUNDLE: "1" };
 }
 
 /**
@@ -239,6 +296,5 @@ export function looksLikeElectron(p: string): boolean {
 export function cliNeedsNode(cliPath: string): boolean {
   const base = (cliPath.split(/[\\/]+/).pop() || "").toLowerCase();
   if (base.endsWith(".cmd") || base.endsWith(".bat") || base.endsWith(".ps1")) return false;
-  // Install layout: .../cli/bin/codebuddy  -> Node script.
-  return /[\\/]cli[\\/]bin[\\/]codebuddy$/i.test(cliPath) || base.endsWith(".js") || base.endsWith(".mjs");
+  return CLI_SCRIPT_RE.test(cliPath) || base.endsWith(".js") || base.endsWith(".mjs");
 }

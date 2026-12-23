@@ -337,11 +337,13 @@ export class StreamJsonParser {
       }
     }
     const usage = isRecord(obj.usage) ? obj.usage : {};
+    // Failed turns (e.g. not signed in) carry `errors[]` instead of `result`.
+    const errors = Array.isArray(obj.errors) ? obj.errors.filter((e): e is string => typeof e === "string") : [];
     return [
       {
         kind: "result",
         isError: obj.is_error === true || (typeof obj.subtype === "string" && obj.subtype.startsWith("error")),
-        text: str(obj.result),
+        text: str(obj.result) || errors.join("\n"),
         sessionId: str(obj.session_id),
         numTurns: num(obj.num_turns),
         durationMs: num(obj.duration_ms),

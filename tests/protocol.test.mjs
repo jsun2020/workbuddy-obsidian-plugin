@@ -184,3 +184,11 @@ test("classifyError spots auth problems in English and Chinese", () => {
   assert.equal(classifyError("请先登录 WorkBuddy"), "auth");
   assert.equal(classifyError("ENOENT spawn"), "other");
 });
+
+test("a failed result without `result` takes its text from errors[] so auth is recognised", () => {
+  const [ev] = new StreamJsonParser().parseLine(
+    JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Authentication required. Please use /login command to sign in to your account"] })
+  );
+  assert.equal(ev.isError, true);
+  assert.equal(classifyError(ev.text), "auth");
+});

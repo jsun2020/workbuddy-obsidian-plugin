@@ -14,7 +14,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { buildCliArgs, buildStdinMessage } from "./cliArgs";
-import { cliNeedsNode, resolveRuntime, type LocateEnv, type RuntimeResolution } from "./locate";
+import { cliBundleEnv, cliNeedsNode, resolveRuntime, type LocateEnv, type RuntimeResolution } from "./locate";
 import { buildDenyResponse, classifyError, StreamJsonParser, type StreamEvent } from "./protocol";
 import type { WorkBuddySettings } from "../settings/types";
 import type { Translate } from "./i18n";
@@ -36,6 +36,8 @@ export interface SendOptions {
   cwd: string;
   /** Appended to the system prompt. */
   systemPrompt: string;
+  /** Overrides the user's permission mode (used by the install check). */
+  permissionMode?: WorkBuddySettings["permissionMode"];
 }
 
 export interface InstallCheck {
@@ -72,6 +74,13 @@ export function hostLocateEnv(): LocateEnv {
         return fs.readdirSync(p);
       } catch {
         return [];
+      }
+    },
+    realPath: (p) => {
+      try {
+        return fs.realpathSync(p);
+      } catch {
+        return p;
       }
     }
   };
@@ -113,14 +122,44 @@ export class WorkBuddyCliClient {
     if (cliNeedsNode(resolution.cliPath)) {
       if (!resolution.node) return { errorKey: "err.nodeNotFound", resolution };
       if (resolution.node.electron) env.ELECTRON_RUN_AS_NODE = "1";
+      Object.assign(env, cliBundleEnv(hostLocateEnv(), resolution.cliPath));
       return { cmd: resolution.node.path, args: [resolution.cliPath, ...extraArgs], env, resolution };
     }
     // PATH shim (codebuddy.cmd / shell wrapper): run directly.
     return { cmd: resolution.cliPath, args: extraArgs, env, resolution };
   }
 
-  /** Run `--version` to prove the CLI + runtime actually work together. */
-  checkInstall(timeoutMs = 30000): Promise<InstallCheck> {
+  /**
+   * `--version` proves the CLI + runtime work together, but it succeeds even
+   * when the CLI cannot load its bundle or sign in, so a tiny real turn follows.
+   */
+  async checkInstall(timeoutMs = 30000): Promise<InstallCheck> {
+    const installed = await this.checkVersion(timeoutMs);
+    if (!installed.ok) return installed;
+    const error = await this.probeTurn(timeoutMs * 2);
+    return error ? { ...installed, ok: false, error } : installed;
+  }
+
+  /** One minimal read-only turn; resolves with "" or the user-facing error. */
+  private probeTurn(timeoutMs: number): Promise<string> {
+    return new Promise((resolve) => {
+      let timer: number | null = null;
+      const done = (error: string) => {
+        if (timer !== null) window.clearTimeout(timer);
+        resolve(error);
+      };
+      const handle = this.sendMessage(
+        { prompt: "Reply with OK only.", cwd: os.tmpdir(), systemPrompt: "", permissionMode: "readonly" },
+        { onEvent: () => undefined, onError: done, onDone: () => done("") }
+      );
+      timer = window.setTimeout(() => {
+        handle.abort();
+        done(this.getT()("err.timeout", { sec: Math.round(timeoutMs / 1000) }));
+      }, timeoutMs);
+    });
+  }
+
+  private checkVersion(timeoutMs: number): Promise<InstallCheck> {
     const spec = this.launchSpec(["--version"]);
     if ("errorKey" in spec) {
       return Promise.resolve({
@@ -164,7 +203,7 @@ export class WorkBuddyCliClient {
     const s = this.getSettings();
     const t = this.getT();
     const args = buildCliArgs({
-      permissionMode: s.permissionMode,
+      permissionMode: opts.permissionMode ?? s.permissionMode,
       model: s.model,
       effort: s.reasoningEffort,
       maxTurns: s.maxTurns,
