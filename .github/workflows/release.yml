@@ -51,7 +51,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="release-notes/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$NOTES" ]; then
+            NOTES="$RUNNER_TEMP/notes.md"
+            echo "Automated release of $GITHUB_REF_NAME. Assets carry GitHub build-provenance attestations." > "$NOTES"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
-            --notes "Automated release of $GITHUB_REF_NAME. Assets carry GitHub build-provenance attestations." \
+            --notes-file "$NOTES" \
             main.js manifest.json styles.css
